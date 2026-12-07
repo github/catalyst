@@ -719,6 +719,46 @@ describe('Attr (standard decorators)', () => {
     expect(element).to.have.attribute('data-title', 'tooltip')
   })
 
+  it('keeps values from pre-upgrade own getter-only accessors on fields without a value', async () => {
+    @controller
+    class PreUpgradeOwnGetterElement extends HTMLElement {
+      @attr value!: string
+    }
+    expect(PreUpgradeOwnGetterElement).to.exist
+    const template = document.createElement('template')
+    template.content.append(template.content.ownerDocument.createElement('pre-upgrade-own-getter'))
+    const clone = template.content.firstElementChild!.cloneNode() as PreUpgradeOwnGetterElement
+    Object.defineProperty(clone, 'value', {configurable: true, get: () => 'before'})
+    const container = await fixture(html`<div></div>`)
+    container.append(clone)
+    expect(clone).to.be.instanceOf(PreUpgradeOwnGetterElement)
+    expect(clone.value).to.equal('before')
+    expect(clone).to.have.attribute('data-value', 'before')
+  })
+
+  it('does not write to a frozen prototype with standard attrs when initializeAttrs gets explicit names', async () => {
+    class FrozenStandardLeaf extends HTMLElement {
+      @attr count = 8
+      connectedCallback() {
+        initializeAttrs(this, Object.getPrototypeOf(this) === FrozenStandardLeaf.prototype ? ['count'] : undefined)
+      }
+    }
+    Object.freeze(FrozenStandardLeaf.prototype)
+    class UnfrozenStandardSub extends FrozenStandardLeaf {
+      @attr extra = 'ok'
+    }
+    customElements.define('frozen-standard-leaf', FrozenStandardLeaf)
+    customElements.define('unfrozen-standard-sub', UnfrozenStandardSub)
+    const leaf = await fixture<FrozenStandardLeaf>(html`<frozen-standard-leaf></frozen-standard-leaf>`)
+    expect(leaf.count).to.equal(8)
+    expect(leaf).to.have.attribute('data-count', '8')
+    leaf.count = 9
+    expect(leaf).to.have.attribute('data-count', '9')
+    const sub = await fixture<UnfrozenStandardSub>(html`<unfrozen-standard-sub></unfrozen-standard-sub>`)
+    expect(sub).to.have.attribute('data-count', '8')
+    expect(sub).to.have.attribute('data-extra', 'ok')
+  })
+
   it('does not write to a frozen base class prototype without standard attrs', async () => {
     class FrozenAncestorBase extends HTMLElement {
       connectedCallback() {

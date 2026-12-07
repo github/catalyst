@@ -69,9 +69,17 @@ export function attr(proto: unknown, keyOrContext: unknown): void | ((value: unk
       if (hasOwn(this, name)) {
         const own = Object.getOwnPropertyDescriptor(this, name)!
         const kept = value === undefined ? (this as Record<string, unknown>)[name] : value
-        // A read-only value set before upgrade would make the field's assignment throw with `useDefineForClassFields`
-        // off, so make it writable.
-        if (!own.writable && !own.set) Object.defineProperty(this, name, {...own, value: kept, writable: true})
+        // A read-only or accessor property set before upgrade would throw or invoke its setter when the field is
+        // assigned with `useDefineForClassFields` off, so replace configurable non-writable descriptors with a
+        // writable data property.
+        if (own.configurable && !own.writable) {
+          Object.defineProperty(this, name, {
+            value: kept,
+            configurable: true,
+            enumerable: !!own.enumerable,
+            writable: true
+          })
+        }
         return kept
       }
       // A built-in accessor such as `title` keeps a value set before upgrade in an attribute, which a legacy `declare`
@@ -126,7 +134,7 @@ const standardAttrKinds = new WeakMap<object, Map<string, boolean>>()
  * without a class decorator may get metadata that doesn't inherit from its
  * parent's.
  */
-export function registerStandardAttrs(classObject: CustomElementClass, recheck = false): void {
+export function registerStandardAttrs(classObject: CustomElementClass, recheck = false, merge = true): void {
   // A class or base class registered before its metadata was attached missed its own standard attrs, so `recheck`
   // registers the whole chain again.
   if (recheck) {
@@ -166,8 +174,9 @@ export function registerStandardAttrs(classObject: CustomElementClass, recheck =
   })
   const hasStandard = standard.some(level => level.length) || !!registeredStandardAttrs.get(current as object)
   standardAttrKinds.set(classObject, kinds)
-  // Only classes with standard attrs need their registered attrs merged, so leave others' prototypes alone.
-  if (hasStandard) {
+  // Only classes with standard attrs need their registered attrs merged, so leave others' prototypes alone. Skip the
+  // merge when only attr kinds are needed (explicit `initializeAttrs` names), so frozen prototypes aren't written to.
+  if (hasStandard && merge) {
     const attrs = meta(classObject.prototype, attrKey)
     // Base class attrs first, matching the order legacy decorators register them in. Within a class, standard attrs
     // come first, because they're recorded when the class is defined and legacy `attr()` calls can only follow. Read
@@ -181,7 +190,7 @@ export function registerStandardAttrs(classObject: CustomElementClass, recheck =
     attrs.clear()
     for (const key of ordered) attrs.add(key)
   }
-  registeredStandardAttrs.set(classObject, hasStandard)
+  if (!hasStandard || merge) registeredStandardAttrs.set(classObject, hasStandard)
 }
 
 // Every element dasherizes the same few names, so cache them.
@@ -231,7 +240,7 @@ export function initializeAttrs(instance: HTMLElement, names?: Iterable<string>)
   // The first element of a class registers it again, because an earlier registration may have come before the class's
   // metadata was attached.
   if (typeof proto?.constructor === 'function' && !isNative(proto)) {
-    registerStandardAttrs(proto.constructor, !rechecked.has(proto.constructor))
+    registerStandardAttrs(proto.constructor, !rechecked.has(proto.constructor), !names)
     rechecked.add(proto.constructor)
   }
   if (!names) names = meta(proto, attrKey)

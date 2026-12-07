@@ -57,6 +57,47 @@ describe('Attr (standard decorators, set semantics)', () => {
     expect(clone).to.have.attribute('data-runner', 'before')
   })
 
+  it('keeps values from pre-upgrade own accessors without calling their setters', async () => {
+    @controller
+    class SetSemanticsOwnGetterElement extends HTMLElement {
+      @attr value!: string
+    }
+    @controller
+    class SetSemanticsOwnAccessorElement extends HTMLElement {
+      @attr value!: string
+    }
+    expect(SetSemanticsOwnGetterElement).to.exist
+    expect(SetSemanticsOwnAccessorElement).to.exist
+    const container = await fixture(html`<div></div>`)
+
+    const getterTemplate = document.createElement('template')
+    getterTemplate.content.append(getterTemplate.content.ownerDocument.createElement('set-semantics-own-getter'))
+    const getterClone = getterTemplate.content.firstElementChild!.cloneNode() as SetSemanticsOwnGetterElement
+    Object.defineProperty(getterClone, 'value', {configurable: true, get: () => 'before'})
+    container.append(getterClone)
+    expect(getterClone).to.be.instanceOf(SetSemanticsOwnGetterElement)
+    expect(getterClone.value).to.equal('before')
+    expect(getterClone).to.have.attribute('data-value', 'before')
+
+    let setterCalls = 0
+    const accessorTemplate = document.createElement('template')
+    accessorTemplate.content.append(accessorTemplate.content.ownerDocument.createElement('set-semantics-own-accessor'))
+    const accessorClone = accessorTemplate.content.firstElementChild!.cloneNode() as SetSemanticsOwnAccessorElement
+    Object.defineProperty(accessorClone, 'value', {
+      configurable: true,
+      get: () => 'before',
+      set: () => {
+        setterCalls++
+        throw new Error('pre-upgrade setter called')
+      }
+    })
+    container.append(accessorClone)
+    expect(accessorClone).to.be.instanceOf(SetSemanticsOwnAccessorElement)
+    expect(accessorClone.value).to.equal('before')
+    expect(accessorClone).to.have.attribute('data-value', 'before')
+    expect(setterCalls).to.equal(0)
+  })
+
   it('keeps values set before upgrade on fields without a value', async () => {
     @controller
     class SetSemanticsPreUpgradeElement extends HTMLElement {
