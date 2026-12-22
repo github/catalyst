@@ -214,10 +214,10 @@ const attrName = (prefixed: string): string =>
  * be Numbers, assigned to Booleans can only ever be Booleans, and assigned to
  * Strings can only ever be Strings.
  *
- * This is automatically called as part of `@controller`. If a class uses the
- * `@controller` decorator it should not call this manually.
+ * `@controller` initializes decorated names automatically. A later call
+ * can pass additional names without replacing previously bound properties.
  */
-const initialized = new WeakSet<Element>()
+const initialized = new WeakMap<Element, Set<string | undefined>>()
 const rechecked = new WeakSet<object>()
 const nativeCode = /\{\s*\[native code\]\s*\}$/
 // Prototypes mapped to whether they belong to a built-in class. Reading a class's source is slow, so do it once.
@@ -231,8 +231,13 @@ const isNative = (proto: object): boolean =>
     )
     .get(proto)!
 export function initializeAttrs(instance: HTMLElement, names?: Iterable<string>): void {
-  if (initialized.has(instance)) return
-  initialized.add(instance)
+  const bound = initialized.get(instance) ?? initialized.set(instance, new Set()).get(instance)!
+  // Reserve undefined for the implicit list. Reflecting defaults can
+  // re-enter through attributeChangedCallback before this call finishes.
+  if (!names) {
+    if (bound.has(undefined)) return
+    bound.add(undefined)
+  }
   const proto = Object.getPrototypeOf(instance)
   const prefix = proto?.constructor?.attrPrefix ?? 'data-'
   // Registering also records the kinds of standard attrs, which explicitly named attrs need too. Built-in elements
@@ -255,18 +260,19 @@ export function initializeAttrs(instance: HTMLElement, names?: Iterable<string>)
   // setter pair, stores a value as far as Catalyst can tell, so it keeps registration order, as in v1.8.1. An attr
   // named like a built-in accessor, such as `title`, is a field.
   const isAccessor = (key: string) => {
-    if (kinds?.has(key)) return kinds.get(key)
-    for (let o = proto; o && !isNative(o); o = Object.getPrototypeOf(o)) {
-      const descriptor = Object.getOwnPropertyDescriptor(o, key)
-      if (descriptor) return !!descriptor.get && !descriptor.set
-    }
-    return false
+    const descriptor = findDescriptor(proto, key)
+    return descriptor?.get && !descriptor.set
   }
   // A getter attr may read other attrs, so it should see them initialized. Fields read nothing, so they go first, in
   // registration order. They're own properties by now, or have no accessor at all.
   const fields: string[] = []
   const accessors: string[] = []
-  for (const key of names) (!hasOwn(instance, key) && isAccessor(key) ? accessors : fields).push(key)
+  for (const key of names) {
+    if (bound.has(key)) continue
+    bound.add(key)
+    if (!hasOwn(instance, key) && (kinds?.get(key) ?? isAccessor(key))) accessors.push(key)
+    else fields.push(key)
+  }
   for (const key of fields) initializeAttr(instance, key, nameOf(key))
   // Getters, setters and accessors follow, those with an HTML attribute first, checked now because field callbacks may
   // add attributes. One without an HTML attribute returns its default before and after it's initialized.
@@ -310,9 +316,7 @@ function initializeAttr(instance: HTMLElement, key: string, name: string) {
     }
   }
   Object.defineProperty(instance, key, descriptor)
-  if (key in instance && !instance.hasAttribute(name)) {
-    descriptor.set!.call(instance, value)
-  }
+  if (!instance.hasAttribute(name)) descriptor.set!.call(instance, value)
 }
 
 // The legacy overload comes last, so `Parameters` reads it and callbacks such as `forEach` still accept the function.
