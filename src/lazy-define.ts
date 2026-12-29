@@ -1,4 +1,4 @@
-type Strategy = (tagName: string) => Promise<void>
+type Strategy = (tagName: string, root: Document | ShadowRoot) => Promise<void>
 
 const dynamicElements = new Map<string, Set<() => void>>()
 
@@ -23,7 +23,7 @@ const firstInteraction = new Promise<void>(resolve => {
   document.addEventListener('pointerdown', handler, listenerOptions)
 })
 
-const visible = (tagName: string): Promise<void> =>
+const visible: Strategy = (tagName, root) =>
   new Promise<void>(resolve => {
     const observer = new IntersectionObserver(
       entries => {
@@ -44,8 +44,10 @@ const visible = (tagName: string): Promise<void> =>
         threshold: 0.01
       }
     )
-    for (const el of document.querySelectorAll(tagName)) {
-      observer.observe(el)
+    for (const scope of new Set([document, root])) {
+      for (const el of scope.querySelectorAll(tagName)) {
+        observer.observe(el)
+      }
     }
   })
 
@@ -76,8 +78,9 @@ function scan(element: ElementLike) {
         if (customElements.get(tagName) || child) {
           const strategyName = (child?.getAttribute('data-load-on') || 'ready') as keyof typeof strategies
           const strategy = strategyName in strategies ? strategies[strategyName] : strategies.ready
+          const root = (child?.getRootNode() || document) as Document | ShadowRoot
           // eslint-disable-next-line github/no-then
-          for (const cb of dynamicElements.get(tagName) || []) strategy(tagName).then(cb)
+          for (const cb of dynamicElements.get(tagName) || []) strategy(tagName, root).then(cb)
           dynamicElements.delete(tagName)
           if (!dynamicElements.size) break outer
         }

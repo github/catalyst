@@ -147,5 +147,17 @@ describe('lazyDefine', () => {
       await animationFrame()
       expect(onDefine).to.be.callCount(1)
     })
+
+    it('lazy loads elements in shadow roots', async () => {
+      const defined = new Promise<void>(resolve => lazyDefine('visible-shadow-element', resolve))
+
+      const el = await fixture(html` <div></div> `)
+      const shadowRoot = el.attachShadow({mode: 'open'})
+      observe(shadowRoot)
+      // eslint-disable-next-line github/unescaped-html-literal
+      shadowRoot.innerHTML = '<visible-shadow-element data-load-on="visible">Hello</visible-shadow-element>'
+
+      await defined
+    })
   })
 })
