@@ -1,7 +1,7 @@
 import {expect, fixture, html} from '@open-wc/testing'
 import {fake} from 'sinon'
 import {controller} from '../src/controller.js'
-import {bindShadow, listenForBind} from '../src/bind.js'
+import {bind, bindShadow, listenForBind} from '../src/bind.js'
 
 describe('Actionable', () => {
   @controller
@@ -9,6 +9,10 @@ describe('Actionable', () => {
     foo = fake()
     bar = fake()
     handleEvent = fake()
+  }
+  @controller
+  class OtherBindTestElement extends HTMLElement {
+    bar = fake()
   }
   let instance: BindTestElement
   beforeEach(async () => {
@@ -175,6 +179,61 @@ describe('Actionable', () => {
     expect(instance.foo).to.have.callCount(1)
     el2.dispatchEvent(new CustomEvent('submit'))
     expect(instance.foo).to.have.callCount(2)
+  })
+
+  it('dispatches shadowDOM actions only to the nearest nested controller of the same type', async () => {
+    const shadowRoot = instance.attachShadow({mode: 'open'})
+    bindShadow(shadowRoot)
+
+    const inner = document.createElement('bind-test') as BindTestElement
+    inner.setAttribute('data-action', 'foo:bind-test#foo')
+    const button = document.createElement('button')
+    button.setAttribute('data-action', 'click:bind-test#foo')
+    inner.append(button)
+    shadowRoot.append(inner)
+
+    await Promise.resolve()
+
+    button.click()
+    expect(inner.foo.callCount).to.equal(1)
+    expect(instance.foo.callCount).to.equal(0)
+
+    inner.dispatchEvent(new CustomEvent('foo'))
+    expect(inner.foo.callCount).to.equal(2)
+    expect(instance.foo.callCount).to.equal(0)
+  })
+
+  it('still dispatches shadowDOM actions to the host when nested inside a different controller', async () => {
+    const shadowRoot = instance.attachShadow({mode: 'open'})
+    bindShadow(shadowRoot)
+
+    const other = document.createElement('other-bind-test') as OtherBindTestElement
+    const button = document.createElement('button')
+    button.setAttribute('data-action', 'click:other-bind-test#bar click:bind-test#foo')
+    other.append(button)
+    shadowRoot.append(other)
+
+    await Promise.resolve()
+
+    button.click()
+    expect(other.bar.callCount).to.equal(1)
+    expect(instance.foo.callCount).to.equal(1)
+  })
+
+  it('falls back to the shadow host when a closer matching element is not bound', () => {
+    const host = Object.assign(document.createElement('div'), {foo: fake()})
+    instance.append(host)
+    const shadowRoot = host.attachShadow({mode: 'open'})
+    const inner = Object.assign(document.createElement('div'), {foo: fake()})
+    const button = document.createElement('button')
+    button.setAttribute('data-action', 'click:div#foo')
+    inner.append(button)
+    shadowRoot.append(inner)
+    bind(host)
+
+    button.click()
+    expect(inner.foo.callCount).to.equal(0)
+    expect(host.foo.callCount).to.equal(1)
   })
 
   describe('mutations', () => {
