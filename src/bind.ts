@@ -76,16 +76,15 @@ function handleEvent(event: Event) {
   const el = event.currentTarget as Element
   for (const binding of bindings(el)) {
     if (event.type === binding.type) {
-      type EventDispatcher = HTMLElement & Record<string, (ev: Event) => unknown>
-      const controller = el.closest<EventDispatcher>(binding.tag)!
-      if (controllers.has(controller) && typeof controller[binding.method] === 'function') {
-        controller[binding.method](event)
-      }
+      type EventDispatcher = Element & Record<string, (ev: Event) => unknown>
       const root = el.getRootNode()
-      if (root instanceof ShadowRoot && controllers.has(root.host) && root.host.matches(binding.tag)) {
-        const shadowController = root.host as EventDispatcher
-        if (typeof shadowController[binding.method] === 'function') {
-          shadowController[binding.method](event)
+      for (const controller of [
+        el.closest<EventDispatcher>(binding.tag),
+        root instanceof ShadowRoot && root.host.matches(binding.tag) ? (root.host as EventDispatcher) : null
+      ]) {
+        if (controller && controllers.has(controller) && typeof controller[binding.method] === 'function') {
+          controller[binding.method](event)
+          break
         }
       }
     }
